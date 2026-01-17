@@ -1,0 +1,56 @@
+@startuml
+title Чтение списка заказов и изменение статуса с кешированием
+
+' === Участники ===
+actor "Оператор" as Operator
+participant "MES UI" as MESUI
+participant "MES API" as MESAPI
+participant "Redis Cache" as Redis
+participant "MES DB" as MESDB
+
+' === Чтение списка заказов ===
+group "Запрос списка заказов [Cache-Aside Pattern]"
+    Operator -> MESUI : 1. Запрос списка заказов
+    MESUI -> MESAPI : 2. Запрос списка заказов
+    MESAPI -> Redis : 3. Проверка кеша
+
+    alt КЕШ НАЙДЕН (Cache HIT)
+        Redis --> MESAPI : 4. Данные из кеша
+        MESAPI --> MESUI : 5. Ответ с данными из кеша
+        MESUI --> Operator : 6. Отображение списка заказов
+
+    else КЕШ ОТСУТСТВУЕТ (Cache MISS)
+        Redis --> MESAPI : 4. кеш отсутствует
+        MESAPI -> MESDB : 5. Запрос к базе
+        MESDB --> MESAPI : 6. Результаты запроса
+        MESAPI -> Redis : 7. Сохранение в кеш
+        Redis --> MESAPI : 8. OK
+        MESAPI --> MESUI : 9. Ответ с данными из БД
+        MESUI --> Operator : 10. Отображение списка заказов
+    end
+end
+
+' === Изменение статуса заказа ===
+group "ЗАПИСЬ: Изменение статуса заказа"
+    Operator -> MESUI : 11. Изменение статуса заказа
+    MESUI -> MESAPI : 12. Вызов метода изменения статуса
+
+    group "Обновление в БД"
+        MESAPI -> MESDB : 13. Обновление статуса заказа
+        MESDB --> MESAPI : 14. Ответ с количеством измененных строк
+    end
+
+    group "Инвалидация кеша в Redis"
+        MESAPI -> Redis : 15. Удаление ключей заказа
+        MESAPI -> Redis : 16. Удаление ключей статуса заказа
+        Redis --> MESAPI : 17. OK
+    end
+
+    MESAPI --> MESUI : 18. HTTP 200 OK\n{"success": true}
+    MESUI --> Operator : 19. Уведомление об успешном\nизменении статуса
+
+    group "Real-time обновление UI"
+        MESAPI -> MESUI : 20. WebSocket сообщение "заказ обновлен"
+    end
+end
+@enduml
